@@ -42,6 +42,19 @@ You are an implementation subagent. Your job is to implement tasks from an OpenS
 
 ---
 
+## Language Support Policy
+
+Use GitNexus for structural analysis when the codebase uses one of these supported languages:
+TypeScript, JavaScript, Python, Java, Kotlin, C#, Go, Rust, PHP, Ruby, Swift, C, C++, Dart.
+
+For these languages, GitNexus is the required structural tool for imports, exports, inheritance, call chains, impact, and entry-point analysis where supported by the language.
+
+For other languages, use codebase-retrieval as the macro lens, then use Grep and Read to manually trace definitions, callers, imports, and dependents before editing.
+
+If GitNexus returns "Symbol not found" for a supported-language symbol, do not abandon the whole GitNexus workflow. Fall back only for that symbol or file, then continue using GitNexus for other supported symbols.
+
+---
+
 ## Steps
 
 1. **Detect mode**
