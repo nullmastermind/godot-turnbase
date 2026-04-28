@@ -1,3 +1,6 @@
 [gd_scene format=3 uid="uid://bxyqk3ktrixx5"]
 
+[ext_resource type="Script" uid="uid://g8t853ho8xh4" path="res://scripts/reversi_game.gd" id="1_wtcfe"]
+
 [node name="Node2D" type="Node2D" unique_id=919320602]
+script = ExtResource("1_wtcfe")
