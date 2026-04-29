@@ -3,6 +3,7 @@ extends Node2D
 const RoguelikeEnemyScript := preload("res://scripts/roguelike_enemy.gd")
 const RoguelikeItemScript := preload("res://scripts/roguelike_item.gd")
 const RoguelikeFloorGenerator := preload("res://scripts/roguelike_floor_generator.gd")
+const RoguelikeDifficultyDirector := preload("res://scripts/roguelike_difficulty_director.gd")
 
 const TILE_WIDTH: float = 96.0
 const TILE_HEIGHT: float = 48.0
@@ -12,6 +13,8 @@ const CAMERA_FOLLOW_SPEED: float = 6.0
 const FEEDBACK_DURATION: float = 0.45
 const ATTACK_FEEDBACK_DURATION: float = 0.28
 const INVALID_FEEDBACK_DURATION: float = 0.55
+const ATTACK_AP_COST: int = 1
+const DEFEND_DAMAGE_REDUCTION: int = 2
 const MAX_GENERATION_ATTEMPTS: int = 24
 const MAIN_MENU_PATH := "res://main_menu.tscn"
 const NEIGHBORS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
@@ -34,6 +37,9 @@ var turn_number: int = 1
 var player_cell: Vector2i = Vector2i.ZERO
 var player_position_world: Vector2 = Vector2.ZERO
 var player_stats: Dictionary = {}
+var current_spawn_plan: Dictionary = {}
+var previous_spawn_plan: Dictionary = {}
+var player_defending: bool = false
 var status_text: String = ""
 var active_path: Array[Vector2i] = []
 var selected_path: Array[Vector2i] = []
@@ -57,6 +63,9 @@ var turn_label: Label
 var hp_label: Label
 var stats_label: Label
 var enemy_label: Label
+var action_box: HBoxContainer
+var wait_button: Button
+var defend_button: Button
 var player_hp_bar: ProgressBar
 var pause_overlay: Control
 var reward_overlay: Control
@@ -173,6 +182,19 @@ func create_ui() -> void:
 	box.add_child(stats_label)
 	enemy_label = Label.new()
 	box.add_child(enemy_label)
+	action_box = HBoxContainer.new()
+	action_box.add_theme_constant_override("separation", 8)
+	box.add_child(action_box)
+	wait_button = Button.new()
+	wait_button.text = "Wait"
+	wait_button.custom_minimum_size = Vector2(92, 34)
+	wait_button.pressed.connect(wait_turn)
+	action_box.add_child(wait_button)
+	defend_button = Button.new()
+	defend_button.text = "Defend"
+	defend_button.custom_minimum_size = Vector2(92, 34)
+	defend_button.pressed.connect(defend_turn)
+	action_box.add_child(defend_button)
 	status_label = Label.new()
 	status_label.name = "StatusLabel"
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -265,7 +287,10 @@ func add_overlay_button(box: VBoxContainer, button_text: String) -> Button:
 func start_new_run() -> void:
 	floor_number = 1
 	turn_number = 1
-	player_stats = {"max_hp": 16, "hp": 16, "attack": 4, "defense": 1, "move_range": 4}
+	player_stats = {"max_hp": 16, "hp": 16, "attack": 4, "defense": 1, "max_ap": 4, "ap": 4}
+	current_spawn_plan.clear()
+	previous_spawn_plan.clear()
+	player_defending = false
 	game_state = GameState.PLAYING
 	previous_state = GameState.PLAYING
 	busy = false
@@ -289,13 +314,33 @@ func set_all_overlays(should_show: bool) -> void:
 
 func generate_floor() -> void:
 	clear_floor_state()
+	current_spawn_plan = build_spawn_plan_for_current_floor()
 	var generator = RoguelikeFloorGenerator.new(rng)
-	var generated: Dictionary = generator.generate(floor_number, MAX_GENERATION_ATTEMPTS)
+	var generated: Dictionary = generator.generate(floor_number, MAX_GENERATION_ATTEMPTS, current_spawn_plan)
 	apply_generated_floor(generated)
 	turn_number = 1
+	begin_player_turn()
 	selected_path.clear()
 	selected_target_cell = Vector2i(-1, -1)
 	status_text = "Floor %d. Defeat all monsters to reveal stairs." % floor_number
+
+
+func build_spawn_plan_for_current_floor() -> Dictionary:
+	clamp_player_stats()
+	var director = RoguelikeDifficultyDirector.new()
+	var plan: Dictionary = director.create_spawn_plan(floor_number, player_stats, previous_spawn_plan)
+	previous_spawn_plan = plan.duplicate(true)
+	return plan
+
+
+func begin_player_turn() -> void:
+	player_defending = false
+	player_stats["ap"] = int(player_stats.get("max_ap", 1))
+	clamp_player_stats()
+	busy = false
+	if game_state == GameState.PLAYING:
+		status_text = "Your turn. Spend AP on movement, attacks, wait, or defend."
+	update_ui()
 
 
 func clear_floor_state() -> void:
@@ -324,16 +369,39 @@ func apply_generated_floor(generated: Dictionary) -> void:
 	camera.position = player_position_world
 	reserved_stairs_cell = generated["stairs"]
 	var monster_cells: Array = generated["monsters"]
-	var types: Array[String] = ["Grunt", "Scout", "Brute"]
-	for i: int in monster_cells.size():
-		var type_name: String = types[(i + floor_number + rng.randi_range(0, 1)) % types.size()]
-		var enemy = RoguelikeEnemyScript.create(type_name, monster_cells[i], floor_number, cell_to_world(monster_cells[i]))
+	var enemy_weights: Dictionary = current_spawn_plan.get("enemy_weights", {"Grunt": 5, "Scout": 2, "Brute": 1})
+	var challenge_bonus: int = int(current_spawn_plan.get("challenge_bonus", 0))
+	for cell in monster_cells:
+		var type_name: String = choose_weighted_enemy_type(enemy_weights)
+		var enemy = RoguelikeEnemyScript.create(type_name, cell, floor_number, cell_to_world(cell), challenge_bonus)
 		enemies.append(enemy)
 	var item_cells: Array = generated["items"]
-	var effects: Array[String] = ["heal", "max_hp", "attack", "defense", "move_range"]
 	for cell in item_cells:
-		var effect: String = effects[rng.randi_range(0, effects.size() - 1)]
+		var effect: String = choose_item_effect(float(current_spawn_plan.get("support_item_bias", 0.2)))
 		items.append(RoguelikeItemScript.create(effect, cell, floor_number, cell_to_world(cell)))
+
+
+func choose_weighted_enemy_type(enemy_weights: Dictionary) -> String:
+	var total_weight: int = 0
+	for enemy_type in enemy_weights.keys():
+		total_weight += max(0, int(enemy_weights[enemy_type]))
+	if total_weight <= 0:
+		return "Grunt"
+	var roll: int = rng.randi_range(1, total_weight)
+	var cumulative: int = 0
+	for enemy_type in enemy_weights.keys():
+		cumulative += max(0, int(enemy_weights[enemy_type]))
+		if roll <= cumulative:
+			return String(enemy_type)
+	return "Grunt"
+
+
+func choose_item_effect(support_bias: float) -> String:
+	var support_effects: Array[String] = ["heal", "max_hp"]
+	var upgrade_effects: Array[String] = ["attack", "defense", "max_ap"]
+	if rng.randf() < clampf(support_bias, 0.0, 1.0):
+		return support_effects[rng.randi_range(0, support_effects.size() - 1)]
+	return upgrade_effects[rng.randi_range(0, upgrade_effects.size() - 1)]
 
 
 func flood_reachable_for(width: int, height: int, blocked: Array, start: Vector2i) -> Array[Vector2i]:
@@ -375,6 +443,7 @@ func update_player_movement(delta: float) -> void:
 		player_cell = next_cell
 		player_position_world = target
 		active_path.remove_at(0)
+		spend_ap(1)
 		add_cell_feedback(player_cell, Color(0.22, 0.60, 1.0), 0.22, "step")
 		if active_path.is_empty():
 			finish_player_action()
@@ -426,9 +495,16 @@ func start_ground_move(target_cell: Vector2i) -> void:
 		set_status("No reachable path to that ground cell.")
 		add_cell_feedback(target_cell, Color(1.0, 0.18, 0.12), INVALID_FEEDBACK_DURATION, "no path")
 		return
-	if path.size() > int(player_stats["move_range"]):
-		set_status("Too far: Move Range is %d." % int(player_stats["move_range"]))
-		add_cell_feedback(target_cell, Color(1.0, 0.18, 0.12), INVALID_FEEDBACK_DURATION, "far")
+	var available_ap: int = current_ap()
+	if path.size() > available_ap:
+		if available_ap <= 0:
+			set_status("Too far: %d AP available." % available_ap)
+			add_cell_feedback(target_cell, Color(1.0, 0.18, 0.12), INVALID_FEEDBACK_DURATION, "AP")
+			return
+		path = path.slice(0, available_ap)
+		action_target_enemy_cell = Vector2i(-1, -1)
+		action_pending_attack = false
+		begin_player_path(path, "Target is too far; moving as far as AP allows.")
 		return
 	action_target_enemy_cell = Vector2i(-1, -1)
 	action_pending_attack = false
@@ -441,6 +517,10 @@ func start_enemy_action(enemy_index: int) -> void:
 		return
 	var enemy_cell: Vector2i = enemies[enemy_index].cell
 	if is_adjacent(player_cell, enemy_cell):
+		if current_ap() < ATTACK_AP_COST:
+			set_status("Not enough AP to attack.")
+			add_cell_feedback(enemy_cell, Color(1.0, 0.18, 0.12), INVALID_FEEDBACK_DURATION, "AP")
+			return
 		action_target_enemy_cell = enemy_cell
 		action_pending_attack = true
 		finish_player_action()
@@ -455,9 +535,17 @@ func start_enemy_action(enemy_index: int) -> void:
 		set_status("No path to reach that monster.")
 		add_cell_feedback(enemy_cell, Color(1.0, 0.18, 0.12), INVALID_FEEDBACK_DURATION, "no path")
 		return
-	if path.size() > int(player_stats["move_range"]):
-		set_status("That monster is too far away this turn.")
-		add_cell_feedback(enemy_cell, Color(1.0, 0.18, 0.12), INVALID_FEEDBACK_DURATION, "far")
+	var available_ap: int = current_ap()
+	if path.size() + ATTACK_AP_COST > available_ap:
+		if available_ap <= 0:
+			set_status("Need %d AP to approach and attack; %d available." % [path.size() + ATTACK_AP_COST, available_ap])
+			add_cell_feedback(enemy_cell, Color(1.0, 0.18, 0.12), INVALID_FEEDBACK_DURATION, "AP")
+			return
+		action_target_enemy_cell = Vector2i(-1, -1)
+		action_pending_attack = false
+		var steps_to_move: int = mini(path.size(), available_ap)
+		var partial_path: Array[Vector2i] = path.slice(0, steps_to_move)
+		begin_player_path(partial_path, "Moving closer, but not enough AP to attack this turn.")
 		return
 	action_target_enemy_cell = enemy_cell
 	action_pending_attack = true
@@ -489,14 +577,58 @@ func finish_player_action() -> void:
 			open_reward_selection()
 			return
 	if game_state == GameState.PLAYING:
-		start_monster_turns.call_deferred()
+		finish_player_phase_if_ap_empty()
 	else:
 		busy = false
 	update_ui()
 	queue_redraw()
 
 
+func finish_player_phase_if_ap_empty() -> void:
+	clamp_player_stats()
+	if current_ap() <= 0:
+		start_monster_turns.call_deferred()
+	else:
+		busy = false
+		status_text = "Player has %d/%d AP remaining." % [current_ap(), max_ap()]
+
+
+func spend_ap(amount: int) -> void:
+	player_stats["ap"] = clampi(current_ap() - max(0, amount), 0, max_ap())
+	update_ui()
+
+
+func current_ap() -> int:
+	return clampi(int(player_stats.get("ap", 0)), 0, max_ap())
+
+
+func max_ap() -> int:
+	return max(1, int(player_stats.get("max_ap", 1)))
+
+
+func wait_turn() -> void:
+	if game_state != GameState.PLAYING or busy:
+		return
+	busy = true
+	spend_ap(current_ap())
+	set_status("Player waits and lets the monsters act.")
+	start_monster_turns.call_deferred()
+
+
+func defend_turn() -> void:
+	if game_state != GameState.PLAYING or busy:
+		return
+	busy = true
+	player_defending = true
+	spend_ap(current_ap())
+	set_status("Player defends, reducing damage during the next enemy phase.")
+	start_monster_turns.call_deferred()
+
+
 func try_player_attack() -> void:
+	if current_ap() < ATTACK_AP_COST:
+		set_status("Not enough AP to attack.")
+		return
 	var target_index: int = enemy_at(action_target_enemy_cell)
 	if target_index < 0:
 		set_status("The targeted monster is gone.")
@@ -506,6 +638,7 @@ func try_player_attack() -> void:
 		set_status("Player reached position but the monster is no longer adjacent.")
 		return
 	var damage: int = enemy.take_damage(int(player_stats["attack"]))
+	spend_ap(ATTACK_AP_COST)
 	add_attack_feedback(player_position_world, enemy.world_position, Color(1.0, 0.92, 0.25), "-%d" % damage)
 	if enemy.hp <= 0:
 		add_cell_feedback(enemy.cell, Color(1.0, 0.92, 0.25), ATTACK_FEEDBACK_DURATION, "KO")
@@ -533,8 +666,9 @@ func start_monster_turns() -> void:
 		enemy_index += 1
 		await get_tree().create_timer(0.10).timeout
 	if game_state == GameState.PLAYING:
+		player_defending = false
 		turn_number += 1
-		status_text = "Your turn. Click ground, items, stairs, or a monster."
+		begin_player_turn()
 	busy = false
 	update_ui()
 	queue_redraw()
@@ -570,7 +704,8 @@ func monster_act(enemy_index: int) -> void:
 
 
 func enemy_attack_player(enemy) -> void:
-	var damage: int = max(1, enemy.attack - int(player_stats["defense"]))
+	var mitigation: int = DEFEND_DAMAGE_REDUCTION if player_defending else 0
+	var damage: int = max(1, enemy.attack - int(player_stats["defense"]) - mitigation)
 	player_stats["hp"] = max(0, int(player_stats["hp"]) - damage)
 	player_flash_time = ATTACK_FEEDBACK_DURATION
 	screen_shake_time = ATTACK_FEEDBACK_DURATION
@@ -671,7 +806,7 @@ func build_reward_choices() -> Array[Dictionary]:
 		{"type": "defense", "name": "Brace Armor", "description": "+1 Defense"},
 		{"type": "max_hp", "name": "Deep Breath", "description": "+3 Max HP and heal 3"},
 		{"type": "heal", "name": "Second Wind", "description": "Recover 6 HP"},
-		{"type": "move_range", "name": "Long Stride", "description": "+1 Move Range"}
+		{"type": "max_ap", "name": "Long Stride", "description": "+1 Max AP"}
 	]
 	pool.shuffle()
 	return pool.slice(0, 3)
@@ -699,19 +834,20 @@ func apply_reward(choice: Dictionary) -> void:
 		"max_hp":
 			player_stats["max_hp"] = int(player_stats["max_hp"]) + 3
 			player_stats["hp"] = int(player_stats["hp"]) + 3
-		"move_range":
-			player_stats["move_range"] = int(player_stats["move_range"]) + 1
+		"max_ap":
+			player_stats["max_ap"] = int(player_stats["max_ap"]) + 1
 		_:
 			player_stats["hp"] = int(player_stats["hp"]) + 6
 	clamp_player_stats()
 
 
 func clamp_player_stats() -> void:
-	player_stats["max_hp"] = max(1, int(player_stats["max_hp"]))
-	player_stats["attack"] = max(1, int(player_stats["attack"]))
-	player_stats["defense"] = max(0, int(player_stats["defense"]))
-	player_stats["move_range"] = clampi(int(player_stats["move_range"]), 1, 8)
-	player_stats["hp"] = clampi(int(player_stats["hp"]), 0, int(player_stats["max_hp"]))
+	player_stats["max_hp"] = max(1, int(player_stats.get("max_hp", 1)))
+	player_stats["attack"] = max(1, int(player_stats.get("attack", 1)))
+	player_stats["defense"] = max(0, int(player_stats.get("defense", 0)))
+	player_stats["max_ap"] = clampi(int(player_stats.get("max_ap", 1)), 1, 12)
+	player_stats["hp"] = clampi(int(player_stats.get("hp", player_stats["max_hp"])), 0, int(player_stats["max_hp"]))
+	player_stats["ap"] = clampi(int(player_stats.get("ap", player_stats["max_ap"])), 0, int(player_stats["max_ap"]))
 
 
 func open_pause_menu() -> void:
@@ -894,7 +1030,11 @@ func update_ui() -> void:
 	hp_label.text = "Player HP: %d/%d" % [int(player_stats.get("hp", 0)), int(player_stats.get("max_hp", 1))]
 	player_hp_bar.max_value = int(player_stats.get("max_hp", 1))
 	player_hp_bar.value = int(player_stats.get("hp", 0))
-	stats_label.text = "Atk %d  Def %d  Move %d" % [int(player_stats.get("attack", 0)), int(player_stats.get("defense", 0)), int(player_stats.get("move_range", 0))]
+	stats_label.text = "Atk %d  Def %d  AP %d/%d%s" % [int(player_stats.get("attack", 0)), int(player_stats.get("defense", 0)), current_ap(), max_ap(), "  Defending" if player_defending else ""]
+	if wait_button != null:
+		var action_enabled: bool = game_state == GameState.PLAYING and not busy and current_ap() > 0
+		wait_button.disabled = not action_enabled
+		defend_button.disabled = not action_enabled
 	enemy_label.text = "Monsters: %d  Items: %d%s" % [enemies.size(), items.size(), "  Stairs ready" if stairs_visible else ""]
 	status_label.text = status_text
 
@@ -977,7 +1117,7 @@ func draw_items() -> void:
 			color = Color(1.0, 0.65, 0.20)
 		elif item.effect_type == "defense":
 			color = Color(0.55, 0.75, 1.0)
-		elif item.effect_type == "move_range":
+		elif item.effect_type == "max_ap":
 			color = Color(0.75, 0.55, 1.0)
 		draw_circle(center + Vector2(0.0, -16.0), 10.0, color)
 		draw_string(ThemeDB.fallback_font, center + Vector2(-28.0, 11.0), item.display_name, HORIZONTAL_ALIGNMENT_CENTER, 56.0, 11, Color.WHITE)

@@ -107,7 +107,7 @@ func _build_how_to_play_panel() -> void:
 
 	var body := Label.new()
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body.text = "Movement: click a reachable ground tile to move up to your Move Range.\nCombat: click adjacent monsters, or click a monster to approach if a legal path exists. Damage uses Attack minus Defense and always deals at least 1.\nItems: step onto pickups to immediately heal or improve stats.\nStairs: defeat every monster on the floor to reveal stairs, then step onto them.\nUpgrades: choose exactly one of three rewards to improve movement, attack, defense, max HP, or recovery before the next floor.\nPause: press Escape during play for Resume, Restart, or Main Menu.\nGame Over: if HP reaches 0, choose Restart for a clean floor-one run or Main Menu to discard the run."
+	body.text = "Movement: click a reachable ground tile to spend 1 AP per step; actions continue while AP remains.\nCombat: click adjacent monsters, or click a monster to approach and attack when you have enough AP for both. Damage uses Attack minus Defense and always deals at least 1.\nWait/Defend: wait spends remaining AP; defend spends remaining AP and reduces damage during the next monster phase only.\nItems: step onto pickups to immediately heal or improve stats.\nStairs: defeat every monster on the floor to reveal stairs, then step onto them.\nUpgrades: choose exactly one of three rewards to improve max AP, attack, defense, max HP, or recovery before the next floor.\nPause: press Escape during play for Resume, Restart, or Main Menu.\nGame Over: if HP reaches 0, choose Restart for a clean floor-one run or Main Menu to discard the run."
 	box.add_child(body)
 
 	var close_button := Button.new()

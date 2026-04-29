@@ -1,7 +1,7 @@
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **mcp-project** (549 symbols, 580 relationships, 0 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **godot-turnbase** (549 symbols, 580 relationships, 0 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
 > If any GitNexus tool warns the index is stale, run `npx gitnexus analyze` in terminal first.
 
@@ -24,10 +24,10 @@ This project is indexed by GitNexus as **mcp-project** (549 symbols, 580 relatio
 
 | Resource | Use for |
 |----------|---------|
-| `gitnexus://repo/mcp-project/context` | Codebase overview, check index freshness |
-| `gitnexus://repo/mcp-project/clusters` | All functional areas |
-| `gitnexus://repo/mcp-project/processes` | All execution flows |
-| `gitnexus://repo/mcp-project/process/{name}` | Step-by-step execution trace |
+| `gitnexus://repo/godot-turnbase/context` | Codebase overview, check index freshness |
+| `gitnexus://repo/godot-turnbase/clusters` | All functional areas |
+| `gitnexus://repo/godot-turnbase/processes` | All execution flows |
+| `gitnexus://repo/godot-turnbase/process/{name}` | Step-by-step execution trace |
 
 ## CLI
 

@@ -27,9 +27,9 @@ static func create(effect: String, spawn_cell: Vector2i, floor_number: int, spaw
 			item.display_name = "Iron Bark"
 			item.description = "+1 Defense."
 			item.amount = 1
-		"move_range":
+		"max_ap":
 			item.display_name = "Swift Leaf"
-			item.description = "+1 Move Range."
+			item.description = "+1 Max AP."
 			item.amount = 1
 		_:
 			item.effect_type = "heal"
@@ -51,9 +51,10 @@ func apply_to(player_stats: Dictionary) -> String:
 		"defense":
 			player_stats["defense"] = max(0, int(player_stats["defense"]) + amount)
 			return "%s: defense increased." % display_name
-		"move_range":
-			player_stats["move_range"] = clampi(int(player_stats["move_range"]) + amount, 1, 8)
-			return "%s: movement increased." % display_name
+		"max_ap":
+			player_stats["max_ap"] = clampi(int(player_stats.get("max_ap", 1)) + amount, 1, 12)
+			player_stats["ap"] = clampi(int(player_stats.get("ap", player_stats["max_ap"])), 0, int(player_stats["max_ap"]))
+			return "%s: max AP increased." % display_name
 		_:
 			player_stats["hp"] = clampi(int(player_stats["hp"]) + amount, 0, int(player_stats["max_hp"]))
 			return "%s: restored %d HP." % [display_name, amount]

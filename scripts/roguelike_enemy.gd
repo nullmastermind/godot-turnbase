@@ -12,12 +12,12 @@ var aggro_range: int = 5
 var flash_time: float = 0.0
 
 
-static func create(type_name: String, spawn_cell: Vector2i, floor_number: int, spawn_world_position: Vector2) -> RefCounted:
+static func create(type_name: String, spawn_cell: Vector2i, floor_number: int, spawn_world_position: Vector2, challenge_bonus: int = 0) -> RefCounted:
 	var enemy := new()
 	enemy.enemy_type = type_name
 	enemy.cell = spawn_cell
 	enemy.world_position = spawn_world_position
-	var floor_bonus: int = max(0, floor_number - 1)
+	var floor_bonus: int = max(0, floor_number - 1) + max(0, challenge_bonus)
 	match type_name:
 		"Brute":
 			enemy.max_hp = 5 + floor_bonus
