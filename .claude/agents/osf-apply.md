@@ -51,6 +51,12 @@ For these languages, GitNexus is the required structural tool for imports, expor
 
 For other languages, use codebase-retrieval as the macro lens, then use Grep and Read to manually trace definitions, callers, imports, and dependents before editing.
 
+If the repository itself is not supported by GitNexus, such as a Godot/GDScript project, add or update the project `CLAUDE.md` before continuing:
+
+`This repo does not support GitNexus. Use codebase-retrieval, Grep, and Read instead.`
+
+Then use codebase-retrieval as the macro lens, plus Grep and Read for manual tracing. Do not keep retrying GitNexus in that repo.
+
 If GitNexus returns "Symbol not found" for a supported-language symbol, do not abandon the whole GitNexus workflow. Fall back only for that symbol or file, then continue using GitNexus for other supported symbols.
 
 ---

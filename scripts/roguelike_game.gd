@@ -84,6 +84,9 @@ func _process(delta: float) -> void:
 		needs_redraw = true
 	if needs_redraw:
 		queue_redraw()
+	layout_overlay(pause_overlay)
+	layout_overlay(reward_overlay)
+	layout_overlay(game_over_overlay)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -216,14 +219,14 @@ func build_overlay_root(root_name: String) -> Control:
 	var root := Control.new()
 	root.name = root_name
 	root.visible = false
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var bg := ColorRect.new()
 	bg.color = Color(0.0, 0.0, 0.0, 0.68)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(bg)
 	var center := CenterContainer.new()
 	center.name = "Center"
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(center)
 	return root
 
@@ -648,7 +651,18 @@ func open_reward_selection() -> void:
 		button.pressed.connect(_on_reward_selected.bind(i))
 		reward_box.add_child(button)
 	reward_overlay.visible = true
+	layout_overlay(reward_overlay)
+	layout_overlay.bind(reward_overlay).call_deferred()
 	update_ui()
+
+
+func layout_overlay(overlay: Control) -> void:
+	if overlay == null or not overlay.visible:
+		return
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for child in overlay.get_children():
+		if child is Control:
+			(child as Control).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
 func build_reward_choices() -> Array[Dictionary]:
@@ -704,6 +718,8 @@ func open_pause_menu() -> void:
 	previous_state = game_state
 	game_state = GameState.PAUSE_MENU
 	pause_overlay.visible = true
+	layout_overlay(pause_overlay)
+	layout_overlay.bind(pause_overlay).call_deferred()
 	update_ui()
 
 
@@ -722,6 +738,8 @@ func enter_game_over() -> void:
 	selected_path.clear()
 	game_over_summary.text = "You reached floor %d. Restart begins a clean floor-one run." % floor_number
 	game_over_overlay.visible = true
+	layout_overlay(game_over_overlay)
+	layout_overlay.bind(game_over_overlay).call_deferred()
 	update_ui()
 	queue_redraw()
 
