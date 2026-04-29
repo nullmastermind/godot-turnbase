@@ -371,9 +371,11 @@ func apply_generated_floor(generated: Dictionary) -> void:
 	var monster_cells: Array = generated["monsters"]
 	var enemy_weights: Dictionary = current_spawn_plan.get("enemy_weights", {"Grunt": 5, "Scout": 2, "Brute": 1})
 	var challenge_bonus: int = int(current_spawn_plan.get("challenge_bonus", 0))
+	var elite_modifier_chance: float = clampf(float(current_spawn_plan.get("elite_modifier_chance", 0.0)), 0.0, 1.0)
 	for cell in monster_cells:
 		var type_name: String = choose_weighted_enemy_type(enemy_weights)
-		var enemy = RoguelikeEnemyScript.create(type_name, cell, floor_number, cell_to_world(cell), challenge_bonus)
+		var elite_modifier: String = choose_elite_modifier(elite_modifier_chance)
+		var enemy = RoguelikeEnemyScript.create(type_name, cell, floor_number, cell_to_world(cell), challenge_bonus, elite_modifier)
 		enemies.append(enemy)
 	var item_cells: Array = generated["items"]
 	for cell in item_cells:
@@ -394,6 +396,13 @@ func choose_weighted_enemy_type(enemy_weights: Dictionary) -> String:
 		if roll <= cumulative:
 			return String(enemy_type)
 	return "Grunt"
+
+
+func choose_elite_modifier(elite_modifier_chance: float) -> String:
+	if rng.randf() >= clampf(elite_modifier_chance, 0.0, 1.0):
+		return ""
+	var modifiers: Array[String] = ["Swift", "Fierce", "Armored", "Vital"]
+	return modifiers[rng.randi_range(0, modifiers.size() - 1)]
 
 
 func choose_item_effect(support_bias: float) -> String:
@@ -643,11 +652,11 @@ func try_player_attack() -> void:
 	if enemy.hp <= 0:
 		add_cell_feedback(enemy.cell, Color(1.0, 0.92, 0.25), ATTACK_FEEDBACK_DURATION, "KO")
 		enemies.remove_at(target_index)
-		set_status("Player defeats a %s." % enemy.enemy_type)
+		set_status("Player defeats a %s." % enemy.get_display_name())
 		if enemies.is_empty():
 			spawn_stairs()
 	else:
-		set_status("Player hits a %s for %d." % [enemy.enemy_type, damage])
+		set_status("Player hits a %s for %d." % [enemy.get_display_name(), damage])
 
 
 func start_monster_turns() -> void:
@@ -678,39 +687,52 @@ func monster_act(enemy_index: int) -> void:
 	if enemy_index < 0 or enemy_index >= enemies.size():
 		return
 	var enemy = enemies[enemy_index]
-	if is_adjacent(enemy.cell, player_cell):
-		enemy_attack_player(enemy)
-		await get_tree().create_timer(ATTACK_FEEDBACK_DURATION).timeout
-		return
-	if manhattan(enemy.cell, player_cell) > enemy.aggro_range:
-		return
-	var path: Array[Vector2i] = find_path_for_enemy(enemy_index, player_cell)
-	if path.is_empty():
-		add_cell_feedback(enemy.cell, Color(1.0, 0.65, 0.16), FEEDBACK_DURATION, "stuck")
-		await get_tree().create_timer(0.08).timeout
-		return
-	var steps: int = mini(enemy.move_range, path.size())
-	for i: int in steps:
-		if game_state != GameState.PLAYING or enemy_index >= enemies.size():
+	enemy.refresh_ap()
+	var guard: int = max(1, enemy.max_ap + 2)
+	while guard > 0 and enemy_index < enemies.size() and game_state == GameState.PLAYING:
+		guard -= 1
+		enemy = enemies[enemy_index]
+		enemy.clamp_stats()
+		if enemy.ap <= 0:
 			return
-		if is_adjacent(enemies[enemy_index].cell, player_cell):
-			enemy_attack_player(enemies[enemy_index])
+		if is_adjacent(enemy.cell, player_cell):
+			if not enemy.can_spend_ap(enemy.attack_ap_cost):
+				return
+			enemy_attack_player(enemy)
 			await get_tree().create_timer(ATTACK_FEEDBACK_DURATION).timeout
+			if game_state != GameState.PLAYING:
+				return
+			continue
+		if manhattan(enemy.cell, player_cell) > enemy.aggro_range:
 			return
-		var next_step: Vector2i = path[i]
+		var path: Array[Vector2i] = find_path_for_enemy(enemy_index, player_cell)
+		if path.is_empty():
+			add_cell_feedback(enemy.cell, Color(1.0, 0.65, 0.16), FEEDBACK_DURATION, "stuck")
+			await get_tree().create_timer(0.08).timeout
+			return
+		var next_step: Vector2i = path[0]
 		if next_step == player_cell:
-			break
+			return
+		if not enemy.spend_ap(1):
+			return
+		var old_cell: Vector2i = enemy.cell
 		await animate_enemy_step(enemy_index, next_step)
+		if enemy_index >= enemies.size() or game_state != GameState.PLAYING:
+			return
+		if enemies[enemy_index].cell == old_cell:
+			return
 
 
 func enemy_attack_player(enemy) -> void:
+	if not enemy.spend_ap(enemy.attack_ap_cost):
+		return
 	var mitigation: int = DEFEND_DAMAGE_REDUCTION if player_defending else 0
 	var damage: int = max(1, enemy.attack - int(player_stats["defense"]) - mitigation)
 	player_stats["hp"] = max(0, int(player_stats["hp"]) - damage)
 	player_flash_time = ATTACK_FEEDBACK_DURATION
 	screen_shake_time = ATTACK_FEEDBACK_DURATION
 	add_attack_feedback(enemy.world_position, player_position_world, Color(1.0, 0.22, 0.16), "-%d" % damage)
-	status_text = "A %s hits you for %d." % [enemy.enemy_type, damage]
+	status_text = "A %s hits you for %d." % [enemy.get_display_name(), damage]
 	if int(player_stats["hp"]) <= 0:
 		enter_game_over()
 
@@ -1142,6 +1164,8 @@ func draw_enemies() -> void:
 			base_color = Color(0.90, 0.34, 0.12)
 		elif enemy.enemy_type == "Brute":
 			base_color = Color(0.47, 0.08, 0.09)
+		elif enemy.enemy_type == "Raider":
+			base_color = Color(0.62, 0.10, 0.40)
 		var body_color: Color = base_color.lerp(Color(1.0, 0.95, 0.55), clampf(flash_amount, 0.0, 1.0))
 		draw_flat_ellipse(center + Vector2(-18.0, -3.0), Vector2(36.0, 13.0), Color(0.02, 0.02, 0.02, 0.22))
 		draw_circle(center + Vector2(0.0, -18.0), 17.0 + 2.0 * flash_amount, body_color)
@@ -1149,7 +1173,7 @@ func draw_enemies() -> void:
 		draw_circle(center + Vector2(6.0, -22.0), 3.0, Color(1.0, 0.85, 0.20))
 		draw_line(center + Vector2(-10.0, -9.0), center + Vector2(10.0, -9.0), Color(0.18, 0.02, 0.02), 2.0)
 		draw_hp_bar(center + Vector2(-18.0, -47.0), 36.0, enemy.hp, enemy.max_hp)
-		draw_string(ThemeDB.fallback_font, center + Vector2(-22.0, 12.0), enemy.enemy_type, HORIZONTAL_ALIGNMENT_CENTER, 44.0, 11, Color.WHITE)
+		draw_string(ThemeDB.fallback_font, center + Vector2(-34.0, 12.0), enemy.get_display_name(), HORIZONTAL_ALIGNMENT_CENTER, 68.0, 11, Color.WHITE)
 
 
 func draw_player() -> void:

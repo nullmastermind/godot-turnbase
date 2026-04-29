@@ -7,6 +7,7 @@ const MAX_ITEMS: int = 5
 const MAX_MONSTER_DELTA: int = 1
 const MAX_ITEM_DELTA: int = 1
 const MAX_CHALLENGE_DELTA: int = 1
+const MAX_ELITE_CHANCE: float = 0.25
 
 
 func create_spawn_plan(floor_number: int, player_stats: Dictionary, previous_plan: Dictionary = {}) -> Dictionary:
@@ -49,6 +50,7 @@ func create_spawn_plan(floor_number: int, player_stats: Dictionary, previous_pla
 		support_bias = 0.50
 	elif strength_delta > 3.5:
 		support_bias = 0.12
+	var elite_modifier_chance: float = calculate_elite_modifier_chance(safe_floor, challenge_bonus, weak_player)
 
 	return {
 		"floor_number": safe_floor,
@@ -61,6 +63,8 @@ func create_spawn_plan(floor_number: int, player_stats: Dictionary, previous_pla
 		"challenge_bonus": challenge_bonus,
 		"support_item_bias": clampf(support_bias, 0.0, 1.0),
 		"enemy_weights": build_enemy_weights(safe_floor, challenge_bonus, weak_player),
+		"elite_modifier_chance": elite_modifier_chance,
+		"elite_modifiers_enabled": elite_modifier_chance > 0.0,
 		"weak_player": weak_player,
 		"effective_strength": effective_strength
 	}
@@ -69,11 +73,24 @@ func create_spawn_plan(floor_number: int, player_stats: Dictionary, previous_pla
 func build_enemy_weights(floor_number: int, challenge_bonus: int, weak_player: bool) -> Dictionary:
 	var scout_weight: int = 2 + min(2, floori(float(floor_number) / 4.0))
 	var brute_weight: int = 1 + min(3, floori(float(floor_number + challenge_bonus) / 3.0))
+	var raider_weight: int = 0
+	if floor_number >= 3:
+		raider_weight = 1 + min(2, floori(float(floor_number + challenge_bonus - 3) / 3.0))
 	if weak_player:
 		brute_weight = max(1, brute_weight - 1)
 		scout_weight = max(1, scout_weight - 1)
-	return {
+		raider_weight = max(1, raider_weight - 1) if raider_weight > 0 else 0
+	var weights: Dictionary = {
 		"Grunt": 5,
 		"Scout": scout_weight,
 		"Brute": brute_weight
 	}
+	if raider_weight > 0:
+		weights["Raider"] = raider_weight
+	return weights
+
+
+func calculate_elite_modifier_chance(floor_number: int, challenge_bonus: int, weak_player: bool) -> float:
+	if floor_number < 4 or weak_player:
+		return 0.0
+	return minf(MAX_ELITE_CHANCE, 0.10 + 0.05 * float(max(0, challenge_bonus)))
